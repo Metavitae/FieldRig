@@ -101,7 +101,7 @@ class LinkActivity : ComponentActivity() {
         seq = 0; echoes = 0; lastRtt = -1; rttSum = 0; got = 0; firstSeq = -1; maxSeq = -1; ignoredDirect = 0; passed = 0; seen.clear()
         myName = listOf("H", "R", "M")[role] + "-" + Build.MODEL.take(10) + "-" + Random.nextInt(100, 999)
         val strategy = Strategy.P2P_CLUSTER
-        client.startAdvertising(myName, SERVICE, lifecycle, AdvertisingOptions.Builder().setStrategy(strategy).build())
+        client.startAdvertising(myName, SERVICE, linkCallbacks, AdvertisingOptions.Builder().setStrategy(strategy).build())
             .addOnFailureListener { note("advertise failed: ${it.message}") }
         discover()
         note("started as ${roles[role]}")
@@ -147,14 +147,14 @@ class LinkActivity : ComponentActivity() {
             ui.postDelayed({
                 if (running && id !in connected && id !in pending) {
                     pending += id
-                    client.requestConnection(myName, id, lifecycle).addOnFailureListener { pending -= id }
+                    client.requestConnection(myName, id, linkCallbacks).addOnFailureListener { pending -= id }
                 }
             }, delay)
         }
         override fun onEndpointLost(id: String) {}
     }
 
-    private val lifecycle = object : ConnectionLifecycleCallback() {
+    private val linkCallbacks = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(id: String, ci: ConnectionInfo) {
             pending += id
             client.acceptConnection(id, payloads)
