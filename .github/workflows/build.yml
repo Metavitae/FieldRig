@@ -1,0 +1,54 @@
+name: Android build
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Pose models (Google MediaPipe, Apache 2.0)
+        run: |
+          mkdir -p app/src/main/assets
+          base=https://storage.googleapis.com/mediapipe-models/pose_landmarker
+          curl -fsSL -o app/src/main/assets/pose_landmarker_lite.task $base/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+          curl -fsSL -o app/src/main/assets/pose_landmarker_full.task $base/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+          ls -la app/src/main/assets
+
+      - name: Checks (distance maths and marker finder, computer only)
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Publish release (keep the newest 3)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-${{ github.run_number }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "FieldRig-${{ github.run_number }}.apk"
+          sha=$(sha256sum "FieldRig-${{ github.run_number }}.apk" | cut -c1-12)
+          gh release create "$tag" "FieldRig-${{ github.run_number }}.apk" \
+            --title "Field Rig build ${{ github.run_number }}" \
+            --notes "Commit ${GITHUB_SHA::7}. APK sha256 starts $sha."
+          gh release list --limit 100 --json tagName,createdAt -q 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
