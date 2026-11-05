@@ -131,6 +131,13 @@ class SoloActivity : ComponentActivity() {
         for (m in listOf(10, 25, 50, 100)) add(sBt, "A-L%03d".format(m),
             t("Walk to $m metres. Tap I'm there and stand still for 30 seconds.", "Camina a $m metros. Toca Ya llegué y quédate quieto 30 segundos."),
             t("I'M THERE", "YA LLEGUÉ")) { a, s -> a.linkOnly(s, m) }
+        val sJudge = t("7 · Shot judge", "7 · Juez del disparo")
+        val judgeAt = mapOf("crossbow" to 15, "longbow" to 30, "pistol" to 10, "longrifle" to 30, "shotgun" to 10, "scoped" to 40)
+        for (wp in ShotJudge.WEAPONS) for (truth in listOf("still", "walk")) { val m = judgeAt[wp.id] ?: 15
+            add(sJudge, "J-${wp.id.uppercase()}-${truth.uppercase()}",
+                t("${wp.name} at $m metres. Go to the $m metre mark. When I say go, " + (if (truth == "still") "stand still" else "walk across") + ". Tap ready.",
+                  "${wp.name} a $m metros. Ve a la marca de $m metros. Cuando diga ya, " + (if (truth == "still") "quédate quieto" else "camina de lado a lado") + ". Toca listo."),
+                t("READY", "LISTO")) { a, st -> a.cmdJudge(st, wp, m, truth) } }
         add(t("Done", "Fin"), "SAVE", t("Walk back to the base phone. Tap save: both phones save their results.", "Regresa al teléfono base. Toca guardar: los dos guardan resultados."), t("SAVE", "GUARDAR")) { a, s -> a.saveAll(s) }
     }
 
@@ -238,6 +245,25 @@ class SoloActivity : ComponentActivity() {
                         t("You were ${TestPlan.truthWord(truth)}. This phone said $said.", "Ibas ${truth}. Este teléfono dijo $said."))
                 }
             }, 3500)
+        }
+    }
+
+    // ---- 7 shot judge: the base shoots you with each weapon, the judge says hit/miss and why ----
+    private fun cmdJudge(st: Step, wp: ShotJudge.Weapon, m: Int, truth: String) {
+        val r0 = run
+        countdown(r0, 3) {
+            voice.say(t("Go.", "Ya."))
+            ui.postDelayed({
+                if (r0 != run) return@postDelayed
+                val mine = motion.report()
+                ask("J", m, wp.id, timeoutS = 15) { r ->
+                    if (r == null) { log(st, "no answer"); done("${st.code} base did not answer", false, t("The base phone did not answer.", "El teléfono base no contestó.")); return@ask }
+                    val hit = r.getOrNull(0) == "true"; val zone = r.getOrNull(1) ?: ""; val why = r.getOrNull(2) ?: ""
+                    log(st, wp.id, m, truth, mine.state, hit, zone, why, f(r, 3), f(r, 7))
+                    done("${st.code}  ${if (hit) "HIT $zone" else "MISS"} · $why", null,
+                        if (hit) t("${wp.name}: hit, $zone.", "${wp.name}: impacto, $zone.") else t("${wp.name}: miss. $why", "${wp.name}: fallado. $why"))
+                }
+            }, if (truth == "walk") 2500 else 800)
         }
     }
 

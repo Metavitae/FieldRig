@@ -104,6 +104,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
     @Volatile private var colour = Geometry.COLOURS[0]
     private var light = "Sun"
     private var burstSize = 8
+    private var weapon = ShotJudge.WEAPONS[0]
 
     @Volatile private var zoom = 1f
     @Volatile private var focalBasePx = 0f
@@ -124,7 +125,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
     private var lastTs = 0L
 
     // ---------- burst at SHOOT ----------
-    private class Burst(val n: Int, val t0: Long, val askId: String?) {
+    private class Burst(val n: Int, val t0: Long, val askId: String?, val trigYaw: Float = 0f) {
         val frames = mutableListOf<Triple<Long, List<P>?, Float>>() // time, pose, yaw integrated so far (rad)
         var yaw = 0f; var lastGyro = 0L
         var reply: MotionReport? = null; var replyMs = -1L
@@ -136,7 +137,8 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
 
     data class BurstResult(val no: Int, val n: Int, val found: Int, val best: BodyRead?, val zone: String, val zoneBest: ZoneRead?,
                            val offX: Float, val offY: Float, val camSpeed: Float, val rawPx: Float, val yawPx: Float, val ms: Long,
-                           var reply: MotionReport?, var replyMs: Long, val stab: Map<String, Float> = emptyMap())
+                           var reply: MotionReport?, var replyMs: Long, val stab: Map<String, Float> = emptyMap(),
+                           val trigPose: List<P>? = null, val trigYaw: Float = 0f, val camSigned: Float? = null, var verdict: ShotJudge.Verdict? = null)
     private var lastShot: BurstResult? = null
 
     // ---------- base phone (solo run): stays on a stand, does what the pocket phone asks ----------
@@ -271,6 +273,10 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         p.addView(Hud.lab(this, "Helper height").apply { setPadding(0, dp(8), 0, 0) })
         p.addView(Hud.row(this, Hud.ghost(this, "−") { heightM = (heightM - 0.05f).coerceAtLeast(1.2f); hText.text = "%.2f m".format(Locale.US, heightM) }, hText,
             Hud.ghost(this, "+") { heightM = (heightM + 0.05f).coerceAtMost(2.1f); hText.text = "%.2f m".format(Locale.US, heightM) }), Hud.lp(c = this, top = 4))
+        p.addView(Hud.lab(this, "Weapon (for the shot judge)").apply { setPadding(0, dp(8), 0, 0) })
+        val wb = ShotJudge.WEAPONS.mapIndexed { i, w -> Hud.chip(this, w.name.replace("Flintlock ", "").replace("Scoped rifle", "Scoped").uppercase(), i == 0) {}.apply { textSize = 11f } }
+        wb.forEachIndexed { i, b -> b.setOnClickListener { weapon = ShotJudge.WEAPONS[i]; wb.forEachIndexed { j, o -> Hud.setOn(o, j == i) }; if (mode == Mode.SHOT) bigBtn.text = verb() } }
+        p.addView(Hud.row(this, wb[0], wb[1], wb[2], gap = 4), Hud.lp(c = this, top = 4)); p.addView(Hud.row(this, wb[3], wb[4], wb[5], gap = 4), Hud.lp(c = this, top = 4))
         p.addView(Hud.lab(this, "Pose model").apply { setPadding(0, dp(8), 0, 0) })
         val mb = models.mapIndexed { i, m -> Hud.chip(this, m.first.uppercase(), i == model) {} }
         mb.forEachIndexed { i, b -> b.setOnClickListener { if (model != i) { model = i; loadModel() }; mb.forEachIndexed { j, o -> Hud.setOn(o, j == i) } } }
@@ -317,9 +323,11 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         mode = m
         modeChips.forEachIndexed { i, b -> Hud.setOn(b, Mode.values()[i] == m) }
         lastPose = null; lastBody = null; lastZone = null
-        bigBtn.text = if (m == Mode.SHOT) "SHOOT" else "LOG"
+        bigBtn.text = if (m == Mode.SHOT) verb() else "LOG"
         overlay.invalidate()
     }
+
+    private fun verb() = if (weapon.id == "crossbow" || weapon.id == "longbow") "LOOSE" else "FIRE"
 
     private fun zoomStep(dir: Int) {
         val z = camera?.cameraInfo?.zoomState?.value ?: return
@@ -437,7 +445,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         if (burst != null) return
         if (plan == Plan.Z && !fromTest && !zoneWaiting) return
         val ask = if (LinkHub.running) LinkHub.askMotion() else null
-        val b = Burst(burstSize, SystemClock.elapsedRealtime(), ask)
+        val b = Burst(burstSize, SystemClock.elapsedRealtime(), ask, yawRate)
         b.lastGyro = SystemClock.elapsedRealtime()
         burst = b; burstLeft = burstSize
         SoundFx.shot(); voice.buzz(40)
@@ -475,7 +483,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         var offX = 0f; var offY = 0f
         bestPose?.let { val (cx, cy) = centre(it); offX = (cx - 0.5f) * 100; offY = (0.5f - cy) * 100 }
         // movement across the screen, with the shooter's own turning taken out (sign to be checked in the field)
-        var speed = -1f; var rawPx = 0f; var yawPx = 0f
+        var speed = -1f; var rawPx = 0f; var yawPx = 0f; var signed: Float? = null
         if (found.size >= 2 && best != null && best.distM > 0) {
             val a = found.first(); val z = found.last(); val dt = (z.first - a.first) / 1000f
             if (dt > 0.05f) {
@@ -483,23 +491,33 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
                 yawPx = (z.third - a.third) * focalPx()
                 val corrected = rawPx + yawPx
                 speed = abs(corrected) / dt * best.distM / focalPx().coerceAtLeast(1f)
+                signed = corrected / dt * best.distM / focalPx().coerceAtLeast(1f)
             }
         }
         shotNo++
         val res = BurstResult(shotNo, b.n, found.size, best, TestPlan.majority(zones), zBest, offX, offY, speed, rawPx, yawPx,
-            SystemClock.elapsedRealtime() - b.t0, b.reply, b.replyMs, Zones.stability(found.map { it.second!! }, picW, picH))
+            SystemClock.elapsedRealtime() - b.t0, b.reply, b.replyMs, Zones.stability(found.map { it.second!! }, picW, picH),
+            found.firstOrNull()?.second, b.trigYaw, signed)
         lastShot = res
         pendingReply = b
         showShot(res)
         // wait a moment for the target phone's answer, then write the row
         val ctx = currentStepContext()
-        ui.postDelayed({ writeShot(res, ctx); pendingReply = null; onBurstDone?.invoke(res) }, if (b.askId != null) 1500 else 50)
+        ui.postDelayed({
+            // the judge: distance from the zoomed picture, steadiness, the target's movement, the weapon
+            val d = res.best?.distM ?: -1f
+            res.verdict = ShotJudge.judge(weapon, res.trigPose, d, res.trigYaw, res.camSigned, res.reply?.state, picW, picH, focalPx(), Math.random().toFloat())
+            showShot(res)
+            writeShot(res, ctx); pendingReply = null; onBurstDone?.invoke(res)
+        }, if (b.askId != null) 1500 else 50)
     }
 
     private fun showShot(r: BurstResult) {
         val parts = r.best?.let { "head ${yn(it.head)} torso ${yn(it.torso)} arms ${yn(it.arms)} legs ${yn(it.legs)}" } ?: "no body found"
         val mv = r.reply?.let { "target phone: ${it.state} (${r.replyMs} ms)" } ?: if (LinkHub.running) "target phone: waiting…" else "link off: no movement report"
-        info.text = "SHOT #${r.no} · body in ${r.found}/${r.n} · $parts\nsight on: ${r.zone} · off aim →%.0f%% ↑%.0f%% · %s · camera %s".format(Locale.US, r.offX, r.offY, mv,
+        val v = r.verdict
+        val head = if (v == null) "" else (if (v.hit) "✓ ${weapon.name.uppercase()}: HIT · ${v.zone.uppercase()}" else "✗ ${weapon.name.uppercase()}: MISS") + " — ${v.reason}\n"
+        info.text = head + "SHOT #${r.no} · body in ${r.found}/${r.n} · $parts\nsight on: ${r.zone} · off aim →%.0f%% ↑%.0f%% · %s · camera %s".format(Locale.US, r.offX, r.offY, mv,
             if (r.camSpeed >= 0) "%.1f m/s".format(Locale.US, r.camSpeed) else "–")
     }
     private fun yn(b: Boolean) = if (b) "✓" else "✗"
@@ -515,12 +533,14 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         val m = r.reply
         Logbook.append(this, "shots",
             "time,phone,plan,code,intended,burst,found,zone_majority,zone_best,head_px,heart_px,neck_px,head,torso,arms,legs,dist_m,off_x_pc,off_y_pc," +
-            "cam_speed_mps,raw_px,yaw_px,burst_ms,zoom,light,model,delegate,link_type,target_state,target_steps,target_shake,target_turn,target_gps_mps,target_still_ms,reply_ms",
+            "cam_speed_mps,raw_px,yaw_px,burst_ms,zoom,light,model,delegate,link_type,target_state,target_steps,target_shake,target_turn,target_gps_mps,target_still_ms,reply_ms," +
+            "weapon,verdict,landed_on,reason,lead_m,flight_s,shake_m,cam_signed_mps",
             listOf(Logbook.now(), Build.MODEL, ctx.first, ctx.second, ctx.third, r.n, r.found, r.zone, r.zoneBest?.zone ?: "",
                 r.zoneBest?.headPx ?: -1f, r.zoneBest?.heartPx ?: -1f, r.zoneBest?.neckPx ?: -1f,
                 r.best?.head ?: false, r.best?.torso ?: false, r.best?.arms ?: false, r.best?.legs ?: false, r.best?.distM ?: -1f,
                 r.offX, r.offY, r.camSpeed, r.rawPx, r.yawPx, r.ms, zoom, light, models[model].first, delegateNote,
-                if (LinkHub.running) LinkHub.type.code else "", m?.state ?: "", m?.steps ?: "", m?.shake ?: -1f, m?.turn ?: -1f, m?.gpsSpeed ?: -1f, m?.stillMs ?: "", if (r.replyMs >= 0) r.replyMs else ""))
+                if (LinkHub.running) LinkHub.type.code else "", m?.state ?: "", m?.steps ?: "", m?.shake ?: -1f, m?.turn ?: -1f, m?.gpsSpeed ?: -1f, m?.stillMs ?: "", if (r.replyMs >= 0) r.replyMs else "",
+                weapon.id, r.verdict?.hit ?: "", r.verdict?.zone ?: "", r.verdict?.reason ?: "", r.verdict?.leadM ?: -1f, r.verdict?.flightS ?: -1f, r.verdict?.shakeM ?: -1f, r.camSigned ?: ""))
     }
 
     private fun logRow() {
@@ -659,6 +679,21 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
                     }
                     shoot(fromTest = true)
                 }, if (cmd == "Z") 1800 else 600)
+            }
+            "J" -> {
+                ShotJudge.WEAPONS.firstOrNull { it.id == a.getOrNull(1) }?.let { weapon = it }
+                baseShow(TestPlan.t("${weapon.name} at $m metres.", "${weapon.name} a $m metros."), speak = false)
+                zoomTo(zoomFor(m))
+                ui.postDelayed({
+                    burstSize = 8
+                    onBurstDone = { r ->
+                        onBurstDone = null; zoomTo(1f)
+                        val v = r.verdict
+                        LinkHub.result(id, v?.hit ?: false, v?.zone ?: "none", (v?.reason ?: "no verdict").replace("|", "/"), v?.leadM ?: -1f, v?.flightS ?: -1f, v?.shakeM ?: -1f, r.camSigned ?: -99f, r.best?.distM ?: -1f)
+                        baseShow(if (v?.hit == true) "✓ HIT · ${v.zone}" else "✗ MISS", speak = false)
+                    }
+                    shoot(fromTest = true)
+                }, 700)
             }
             "LINK" -> { LinkHub.result(id, "ok"); val t = a.getOrNull(0) ?: "B"; ui.postDelayed({ LinkHub.switchType(this, LinkHub.Type.valueOf(t)); baseShow(TestPlan.t("Switched to ${LinkHub.Type.valueOf(t).title}.", "Cambié a ${LinkHub.Type.valueOf(t).title}.")) }, 700) }
             "SAVE" -> { val r = Logbook.saveToDownloads(this); LinkHub.result(id, r); baseShow(TestPlan.t("Saved. You can pick me up now.", "Guardado. Ya me puedes recoger.")) }
