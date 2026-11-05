@@ -147,6 +147,12 @@ object LinkHub {
 
     /** Ask every linked phone how its holder is moving (sent at SHOOT). Returns the question id. */
     fun askMotion(): String { val id = Random.nextLong(1, Long.MAX_VALUE).toString(36); sendAll("Q|$id|${SystemClock.elapsedRealtime()}|0|$myName", null); return id }
+    /** Solo mode: the pocket phone tells the base phone what to do. X = command, Y = result. Returns the command id. */
+    fun command(cmd: String, vararg args: Any): String { val id = Random.nextLong(1, Long.MAX_VALUE).toString(36); sendAll((listOf("X", id, SystemClock.elapsedRealtime(), 0, myName, cmd) + args.toList()).joinToString("|"), null); return id }
+    fun result(forId: String, vararg fields: Any) { sendAll((listOf("Y", forId, SystemClock.elapsedRealtime(), 0, myName) + fields.toList()).joinToString("|"), null) }
+    /** Restart on another link type, same role (used by the solo run's Bluetooth-only walk). */
+    fun switchType(ctx: Context, t: Type) { val r = role; stop(); start(ctx, r, t) }
+
     /** Ask the other phone to play a miss sound now. */
     fun askPlay(): String { val id = Random.nextLong(1, Long.MAX_VALUE).toString(36); sendAll("P|$id|${SystemClock.elapsedRealtime()}|0|$myName", null); return id }
 

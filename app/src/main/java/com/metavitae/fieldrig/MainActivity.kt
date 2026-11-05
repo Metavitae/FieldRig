@@ -25,7 +25,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(22), dp(16), dp(28)) }
-        col.addView(Hud.header(this, TestPlan.t("Kithe · Lurcher test tool · not the game", "Kithe · herramienta de prueba de Lurcher"), "FIELD RIG"))
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        head.addView(Hud.header(this, TestPlan.t("Kithe · Lurcher test tool · not the game", "Kithe · herramienta de prueba de Lurcher"), "FIELD RIG"), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(Hud.ghost(this, "?") { Help.show(this, Help.START) }.apply { textSize = 20f }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        col.addView(head)
+        // SOLO RUN: one person, two phones (founder, Nov 5)
+        col.addView(Hud.lab(this, TestPlan.t("Solo run · on your own with two phones", "Prueba solo · tú solo con dos teléfonos")).apply { setPadding(0, dp(16), 0, dp(6)) })
+        col.addView(Hud.act(this, TestPlan.t("THIS PHONE STAYS · base", "ESTE TELÉFONO SE QUEDA · base")) {
+            LinkHub.start(this, LinkHub.Role.HOST, LinkHub.Type.B)
+            startActivity(Intent(this, CameraActivity::class.java).putExtra("base", true))
+        }.apply { minHeight = dp(76); textSize = 18f })
+        col.addView(Hud.act(this, TestPlan.t("THIS PHONE GOES WITH ME", "ESTE TELÉFONO VA CONMIGO")) { startActivity(Intent(this, SoloActivity::class.java)) }.apply { minHeight = dp(76); textSize = 18f }, Hud.lp(c = this, top = 8))
         col.addView(Hud.text(this, TestPlan.t("Measures what Lurcher needs, with real phones. Nothing is photographed, filmed or recorded: only numbers go into small log files.",
             "Mide lo que Lurcher necesita, con teléfonos reales. No se graba nada: solo números en archivos pequeños."), 14f, Hud.DIM), Hud.lp(c = this, top = 8))
 
@@ -47,7 +57,7 @@ class MainActivity : ComponentActivity() {
                 addView(Hud.text(this@MainActivity, title, 19f, Hud.INK, true)); addView(Hud.text(this@MainActivity, sub, 12f, Hud.DIM)) }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Hud.text(this@MainActivity, "›", 26f, Hud.LINE))
         }
-        col.addView(Hud.lab(this, TestPlan.t("Experiments", "Experimentos")).apply { setPadding(0, dp(18), 0, dp(6)) })
+        col.addView(Hud.lab(this, TestPlan.t("Single tests · with a helper", "Pruebas sueltas · con ayudante")).apply { setPadding(0, dp(18), 0, dp(6)) })
         col.addView(card("1", TestPlan.t("Camera", "Cámara"), TestPlan.t("live · at SHOOT burst · marker · tests D Z M B", "en vivo · ráfaga al disparar · marcador · pruebas D Z M B"), CameraActivity::class.java))
         col.addView(card("2", TestPlan.t("Phone link", "Enlace"), TestPlan.t("A Bluetooth · B Wi-Fi direct · C hotspot · no internet", "A Bluetooth · B Wi-Fi directo · C hotspot"), LinkActivity::class.java), Hud.lp(c = this, top = 8))
         col.addView(card("3", TestPlan.t("Still & sound", "Quieto y sonido"), TestPlan.t("standing still · speaker outdoors", "quieto · bocina en exterior"), SensorsActivity::class.java), Hud.lp(c = this, top = 8))
@@ -64,6 +74,7 @@ class MainActivity : ComponentActivity() {
         col.addView(logs, Hud.lp(c = this, top = 18))
         col.addView(Hud.lab(this, "v${packageManager.getPackageInfo(packageName, 0).versionName} · ${Build.MODEL} · Android ${Build.VERSION.RELEASE}").apply { alpha = 0.7f }, Hud.lp(c = this, top = 14))
         setContentView(hudPage(this, ScrollView(this).apply { addView(col) }))
+        Help.firstRun(this)
     }
 
     override fun onResume() { super.onResume(); refresh() }

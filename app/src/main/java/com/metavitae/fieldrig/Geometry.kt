@@ -157,6 +157,27 @@ object Zones {
         }
         return ZoneRead(zone, headR * 2, heartR * 2, neckR * 2)
     }
+    /** Aim points at the middle of each zone, in 0..1 picture coordinates (from one pose). */
+    fun centers(pose: List<P>): Map<String, Pair<Float, Float>> {
+        val sm = (pose[11].x + pose[12].x) / 2 to (pose[11].y + pose[12].y) / 2
+        val hm = (pose[23].x + pose[24].x) / 2 to (pose[23].y + pose[24].y) / 2
+        val head = pose[0].x to pose[0].y
+        val neck = (head.first + sm.first) / 2 to (head.second * 0.35f + sm.second * 0.65f)
+        val heart = (sm.first + (hm.first - sm.first) * 0.32f + (pose[11].x - sm.first) * 0.28f) to (sm.second + (hm.second - sm.second) * 0.32f)
+        val shoulder = (pose[12].x + (sm.first - pose[12].x) * 0.15f) to pose[12].y
+        val lower = (sm.first + (pose[12].x - sm.first) * 0.3f) to (sm.second + (hm.second - sm.second) * 0.55f)
+        return mapOf("head" to head, "neck" to neck, "heart" to heart, "shoulder" to shoulder, "lower chest" to lower)
+    }
+    /**
+     * Would a shot aimed at the middle of each zone still read as that zone a moment later? Aim points come from the
+     * first frame; each later frame of the burst is checked. Returns zone -> share of frames that agree (0..1).
+     */
+    fun stability(frames: List<List<P>>, w: Int, h: Int): Map<String, Float> {
+        if (frames.isEmpty()) return emptyMap()
+        val aims = centers(frames.first())
+        return aims.mapValues { (zone, a) -> frames.count { at(it, w, h, a.first, a.second).zone == zone }.toFloat() / frames.size }
+    }
+
     private fun inTorso(px: Float, py: Float, vararg q: Float): Boolean {
         var inside = false; var j = 3
         for (i in 0 until 4) {

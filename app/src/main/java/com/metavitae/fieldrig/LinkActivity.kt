@@ -52,7 +52,10 @@ class LinkActivity : ComponentActivity() {
         voice = Voice(this)
         if (LinkHub.running) { role = LinkHub.role; type = LinkHub.type }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(18), dp(16), dp(28)) }
-        col.addView(Hud.header(this, TestPlan.t("Experiment 3 · no internet", "Experimento 3 · sin internet"), TestPlan.t("Phone link", "Enlace entre teléfonos")))
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        head.addView(Hud.header(this, TestPlan.t("Experiment 3 · no internet", "Experimento 3 · sin internet"), TestPlan.t("Phone link", "Enlace entre teléfonos")), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(Hud.ghost(this, "?") { Help.show(this, Help.LINK) }.apply { textSize = 20f }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        col.addView(head)
 
         col.addView(Hud.lab(this, TestPlan.t("This phone is", "Este teléfono es")).apply { setPadding(0, dp(16), 0, dp(6)) })
         roleChips = LinkHub.Role.values().map { r -> Hud.chip(this, r.title.uppercase(), r == role) { pickRole(r) }.apply { minHeight = dp(56) } }

@@ -40,6 +40,7 @@
         <activity android:name=".CameraActivity" android:screenOrientation="portrait" android:exported="false" />
         <activity android:name=".LinkActivity" android:screenOrientation="portrait" android:exported="false" />
         <activity android:name=".SensorsActivity" android:screenOrientation="portrait" android:exported="false" />
+        <activity android:name=".SoloActivity" android:screenOrientation="portrait" android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="com.metavitae.fieldrig.files"

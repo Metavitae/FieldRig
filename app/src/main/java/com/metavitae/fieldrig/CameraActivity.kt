@@ -135,8 +135,15 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
 
     data class BurstResult(val no: Int, val n: Int, val found: Int, val best: BodyRead?, val zone: String, val zoneBest: ZoneRead?,
                            val offX: Float, val offY: Float, val camSpeed: Float, val rawPx: Float, val yawPx: Float, val ms: Long,
-                           var reply: MotionReport?, var replyMs: Long)
+                           var reply: MotionReport?, var replyMs: Long, val stab: Map<String, Float> = emptyMap())
     private var lastShot: BurstResult? = null
+
+    // ---------- base phone (solo run): stays on a stand, does what the pocket phone asks ----------
+    private var base = false
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
+    private lateinit var baseBanner: TextView
+    private val baseCmd: (String, List<String>) -> Unit = { kind, f -> if (base && kind == "X" && f.size >= 6) handleCmd(f[1], f[5], f.drop(6)) }
 
     // ---------- self-test ----------
     private enum class Plan { D, Z, M, B }
@@ -152,7 +159,9 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         voice = Voice(this)
+        base = intent.getBooleanExtra("base", false)
         buildUi()
+        if (base) enterBase()
         loadModel()
         startCamera()
         startGnss()
@@ -177,7 +186,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         top.addView(Hud.row(this, *modeChips.toTypedArray(), gap = 6), Hud.lp(c = this, top = 6))
         partsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         top.addView(partsRow, Hud.lp(c = this, top = 6))
-        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)); topBar = top
 
         // left: readouts
         val read = Hud.panel(this, pad = 10)
@@ -226,7 +235,11 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         fw.addView(bigBtn, FrameLayout.LayoutParams(dp(108), dp(108), Gravity.CENTER))
         fire.addView(fw, LinearLayout.LayoutParams(dp(132), dp(132)).apply { leftMargin = dp(10) })
         bottom.addView(fire, Hud.lp(c = this, top = 8))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)); bottomBar = bottom
+        baseBanner = Hud.text(this, "", 22f, Hud.INK, true).apply { gravity = Gravity.CENTER; background = Hud.Glass(this@CameraActivity); setPadding(dp(14), dp(14), dp(14), dp(14)); visibility = View.GONE }
+        root.addView(baseBanner, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(24)) })
+        val help = Hud.ghost(this, "?") { Help.show(this, Help.CAMERA) }.apply { textSize = 18f }
+        root.addView(help, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(4), dp(6), 0) })
         setContentView(root)
         setMode(Mode.LIVE)
     }
@@ -460,7 +473,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         }
         shotNo++
         val res = BurstResult(shotNo, b.n, found.size, best, TestPlan.majority(zones), zBest, offX, offY, speed, rawPx, yawPx,
-            SystemClock.elapsedRealtime() - b.t0, b.reply, b.replyMs)
+            SystemClock.elapsedRealtime() - b.t0, b.reply, b.replyMs, Zones.stability(found.map { it.second!! }, picW, picH))
         lastShot = res
         pendingReply = b
         showShot(res)
@@ -543,9 +556,9 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         val sm = getSystemService(SensorManager::class.java)
         sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        LinkHub.messageListeners += motionListener
+        LinkHub.messageListeners += motionListener; LinkHub.messageListeners += baseCmd
     }
-    override fun onPause() { super.onPause(); getSystemService(SensorManager::class.java).unregisterListener(this); LinkHub.messageListeners -= motionListener }
+    override fun onPause() { super.onPause(); getSystemService(SensorManager::class.java).unregisterListener(this); LinkHub.messageListeners -= motionListener; LinkHub.messageListeners -= baseCmd }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) {
@@ -577,6 +590,65 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         try { getSystemService(LocationManager::class.java).unregisterGnssStatusCallback(gnss) } catch (_: Exception) {}
         exec.execute { landmarker?.close(); landmarker = null }
         super.onDestroy()
+    }
+
+    // ================= base phone =================
+
+    private fun enterBase() {
+        topBar.visibility = View.GONE; bottomBar.visibility = View.GONE; baseBanner.visibility = View.VISIBLE
+        setMode(Mode.LIVE)
+        baseShow(TestPlan.t("BASE PHONE · leave me on the stand, pointing at open ground. The phone with you runs everything.", "TELÉFONO BASE · déjame en el soporte apuntando al terreno. El teléfono que llevas manda todo."))
+    }
+    private fun baseShow(s: String, speak: Boolean = true) { baseBanner.text = s; if (speak) voice.say(s) }
+    private fun zoomTo(z: Float) { val zs = camera?.cameraInfo?.zoomState?.value; camera?.cameraControl?.setZoomRatio(z.coerceIn(zs?.minZoomRatio ?: 1f, zs?.maxZoomRatio ?: 1f)) }
+    private fun maxZoom() = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f
+    /** About how much zoom makes a standing person fill half the picture at [m] metres (half height at ~4 m on 1×). */
+    private fun zoomFor(m: Int) = (m / 4f).coerceIn(1f, maxZoom())
+
+    private fun handleCmd(id: String, cmd: String, a: List<String>) {
+        val m = a.getOrNull(0)?.toIntOrNull() ?: 10
+        when (cmd) {
+            "D" -> {
+                baseShow(TestPlan.t("Measuring at $m metres. Stay still.", "Midiendo a $m metros. Quieto."))
+                zoomTo(1f)
+                ui.postDelayed({
+                    sample = TestPlan.CamSample()
+                    ui.postDelayed({
+                        val s1 = sample ?: TestPlan.CamSample(); sample = null; zoomTo(maxZoom())
+                        ui.postDelayed({
+                            sample = TestPlan.CamSample()
+                            ui.postDelayed({
+                                val s2 = sample ?: TestPlan.CamSample(); sample = null; zoomTo(1f)
+                                Logbook.append(this, "base-distance", "time,phone,metres,one_all_pc,one_marker_pc,one_dist_m,max_all_pc,max_marker_pc,max_dist_m,max_zoom,frames1,frames2",
+                                    listOf(Logbook.now(), Build.MODEL, m, s1.pc(s1.allFour, s1.frames), s1.pc(s1.markerSeen, s1.markerFrames), s1.median(), s2.pc(s2.allFour, s2.frames), s2.pc(s2.markerSeen, s2.markerFrames), s2.median(), maxZoom(), s1.frames, s2.frames))
+                                LinkHub.result(id, s1.pc(s1.allFour, s1.frames), s1.pc(s1.markerSeen, s1.markerFrames), s1.median(), s2.pc(s2.allFour, s2.frames), s2.pc(s2.markerSeen, s2.markerFrames), s2.median(), maxZoom())
+                                baseShow(TestPlan.t("Done at $m metres.", "Listo a $m metros."), speak = false)
+                            }, TestPlan.SAMPLE_MS)
+                        }, 1800)
+                    }, TestPlan.SAMPLE_MS)
+                }, 1500)
+            }
+            "Z", "M" -> {
+                baseShow(if (cmd == "Z") TestPlan.t("Checking head and neck at $m metres. Very still.", "Revisando cabeza y cuello a $m metros. Muy quieto.") else TestPlan.t("Watching you move.", "Mirando cómo te mueves."), speak = cmd == "Z")
+                zoomTo(zoomFor(m))
+                ui.postDelayed({
+                    burstSize = if (cmd == "Z") 15 else 8
+                    onBurstDone = { r ->
+                        onBurstDone = null; zoomTo(1f)
+                        if (cmd == "Z") {
+                            val st = r.stab
+                            Logbook.append(this, "base-zones", "time,phone,metres,zoom,found,head,neck,heart,shoulder,lower_chest,head_px,heart_px,neck_px",
+                                listOf(Logbook.now(), Build.MODEL, m, zoom, r.found, st["head"] ?: -1f, st["neck"] ?: -1f, st["heart"] ?: -1f, st["shoulder"] ?: -1f, st["lower chest"] ?: -1f, r.zoneBest?.headPx ?: -1f, r.zoneBest?.heartPx ?: -1f, r.zoneBest?.neckPx ?: -1f))
+                            LinkHub.result(id, st["head"] ?: 0f, st["neck"] ?: 0f, st["heart"] ?: 0f, st["shoulder"] ?: 0f, st["lower chest"] ?: 0f, r.found, r.zoneBest?.headPx ?: -1f, r.zoneBest?.heartPx ?: -1f)
+                        } else LinkHub.result(id, r.found, r.camSpeed)
+                        baseShow(TestPlan.t("Done.", "Listo."), speak = false)
+                    }
+                    shoot(fromTest = true)
+                }, if (cmd == "Z") 1800 else 600)
+            }
+            "LINK" -> { LinkHub.result(id, "ok"); val t = a.getOrNull(0) ?: "B"; ui.postDelayed({ LinkHub.switchType(this, LinkHub.Type.valueOf(t)); baseShow(TestPlan.t("Switched to ${LinkHub.Type.valueOf(t).title}.", "Cambié a ${LinkHub.Type.valueOf(t).title}.")) }, 700) }
+            "SAVE" -> { val r = Logbook.saveToDownloads(this); LinkHub.result(id, r); baseShow(TestPlan.t("Saved. You can pick me up now.", "Guardado. Ya me puedes recoger.")) }
+        }
     }
 
     // ================= self-tests =================
