@@ -663,6 +663,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
                 }, 1500)
             }
             "Z", "M" -> {
+                if (cmd == "M") ShotJudge.WEAPONS.firstOrNull { it.id == a.getOrNull(1) }?.let { weapon = it }
                 baseShow(if (cmd == "Z") TestPlan.t("Checking head and neck at $m metres. Very still.", "Revisando cabeza y cuello a $m metros. Muy quieto.") else TestPlan.t("Watching you move.", "Mirando cómo te mueves."), speak = cmd == "Z")
                 zoomTo(zoomFor(m))
                 ui.postDelayed({
@@ -674,7 +675,8 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
                             Logbook.append(this, "base-zones", "time,phone,metres,zoom,found,head,neck,heart,shoulder,lower_chest,head_px,heart_px,neck_px",
                                 listOf(Logbook.now(), Build.MODEL, m, zoom, r.found, st["head"] ?: -1f, st["neck"] ?: -1f, st["heart"] ?: -1f, st["shoulder"] ?: -1f, st["lower chest"] ?: -1f, r.zoneBest?.headPx ?: -1f, r.zoneBest?.heartPx ?: -1f, r.zoneBest?.neckPx ?: -1f))
                             LinkHub.result(id, st["head"] ?: 0f, st["neck"] ?: 0f, st["heart"] ?: 0f, st["shoulder"] ?: 0f, st["lower chest"] ?: 0f, r.found, r.zoneBest?.headPx ?: -1f, r.zoneBest?.heartPx ?: -1f)
-                        } else LinkHub.result(id, r.found, r.camSpeed)
+                        } else { val v = r.verdict
+                            LinkHub.result(id, r.found, r.camSpeed, v?.hit ?: false, v?.zone ?: "none", (v?.reason ?: "no verdict").replace("|", "/")) }
                         baseShow(TestPlan.t("Done.", "Listo."), speak = false)
                     }
                     shoot(fromTest = true)
