@@ -75,9 +75,9 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
 
     // Choices on screen.
     private val modes = listOf("Body finder", "Marker reader")
-    private val models = listOf("Pose model: full (better far away)" to "pose_landmarker_full.task", "Pose model: lite (faster)" to "pose_landmarker_lite.task")
-    private val distances = listOf("Real distance: not set", "5 m", "10 m", "20 m", "30 m", "50 m", "Side by side")
-    private val lights = listOf("Light: sun", "Light: shade", "Light: cloudy", "Light: dusk")
+    private val models = listOf("Model: full" to "pose_landmarker_full.task", "Model: lite" to "pose_landmarker_lite.task")
+    private val distances = listOf("Real: not set", "Real: 5 m", "Real: 10 m", "Real: 20 m", "Real: 30 m", "Real: 50 m", "Real: next to")
+    private val lights = listOf("Sun", "Shade", "Cloudy", "Dusk")
     private val heights = (150..195 step 5).map { it / 100f }
     @Volatile private var mode = 0
     private var model = 0; private var dist = 0; private var light = 0
@@ -121,7 +121,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         controls.addView(row(zoomText, zoomBar))
         controls.addView(row(spinner(modes) { mode = it; overlay.invalidate() }, spinner(Geometry.COLOURS.map { "Marker: " + it.name }) { colour = Geometry.COLOURS[it] }))
         controls.addView(row(spinner(distances) { dist = it }, spinner(lights) { light = it }))
-        controls.addView(row(spinner(heights.map { "Helper height: %.2f m".format(it) }, heights.indexOf(1.70f)) { heightM = heights[it] },
+        controls.addView(row(spinner(heights.map { "Height %.2f m".format(it) }, heights.indexOf(1.70f)) { heightM = heights[it] },
             spinner(models.map { it.first }) { if (model != it) { model = it; loadModel() } }))
         val logBtn = Ui.button(this, "LOG THIS") { logRow() }.apply { textSize = 20f; minHeight = dp(64) }
         controls.addView(logBtn)
@@ -285,13 +285,13 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
 
     private fun logRow() {
         val b = lastBody; val m = lastMarker
-        val realDist = when (dist) { 0 -> ""; 6 -> "0"; else -> distances[dist].removeSuffix(" m") }
+        val realDist = when (dist) { 0 -> ""; 6 -> "0"; else -> distances[dist].removePrefix("Real: ").removeSuffix(" m") }
         Logbook.append(this, "camera",
             "time,phone,mode,model,delegate,real_distance_m,light,helper_height_m,zoom,heading_deg,tilt_deg," +
             "head,torso,arms,legs,all_four,all_four_rate_1s,body_frac,torso_frac,dist_body_m,dist_torso_m,dist_best_m," +
             "focal_px,picture_h,fps,marker_colour,marker_seen,marker_pixels,marker_height_frac,marker_seen_rate_1s",
             listOf(Logbook.now(), Build.MODEL, modes[mode], models[model].second.removeSuffix(".task"), delegateNote, realDist,
-                lights[light].removePrefix("Light: "), heightM, zoom, headingDeg.takeUnless { it.isNaN() }, tiltDeg.takeUnless { it.isNaN() },
+                lights[light], heightM, zoom, headingDeg.takeUnless { it.isNaN() }, tiltDeg.takeUnless { it.isNaN() },
                 b?.head ?: false, b?.torso ?: false, b?.arms ?: false, b?.legs ?: false, b?.allFour ?: false, rate(bodyHits),
                 b?.bodyFrac ?: -1f, b?.torsoFrac ?: -1f, b?.distBodyM ?: -1f, b?.distTorsoM ?: -1f, b?.distM ?: -1f,
                 focalBasePx * picH * zoom, picH, fps(),
