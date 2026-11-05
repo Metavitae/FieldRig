@@ -16,7 +16,7 @@ class ShotJudgeTest {
         set(24, 212f, 400f); set(23, 268f, 400f); set(26, 212f, 500f); set(25, 268f, 500f); set(28, 212f, 600f); set(27, 268f, 600f)
         return p
     }
-    private val f = 500f  // focal px; shoulder 80 px wide at 10 m ≈ 1.6 m… fine for the maths
+    private val f = 5333f // focal px so the 80 px shoulders are a real 0.45 m at 30 m
     private fun w(id: String) = ShotJudge.WEAPONS.first { it.id == id }
 
     @Test fun stillSteadyTargetIsHit() {
