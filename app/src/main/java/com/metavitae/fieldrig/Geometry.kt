@@ -110,3 +110,59 @@ object Geometry {
             floatArrayOf(bx0.toFloat() / w, by0.toFloat() / h, (bx1 + 1f) / w, (by1 + 1f) / h))
     }
 }
+
+/** Which body zone sits under the aim point (for the head-or-heart versus neck/shoulder/lower-chest question). */
+data class ZoneRead(val zone: String, val headPx: Float, val heartPx: Float, val neckPx: Float)
+
+object Zones {
+    val NAMES = listOf("head", "neck", "heart", "shoulder", "lower chest", "torso", "arm", "leg", "miss")
+    private fun d(ax: Float, ay: Float, bx: Float, by: Float) = kotlin.math.hypot(ax - bx, ay - by)
+    /** Distance from point to segment. */
+    private fun seg(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+        val vx = bx - ax; val vy = by - ay; val l2 = vx * vx + vy * vy
+        val t = if (l2 == 0f) 0f else (((px - ax) * vx + (py - ay) * vy) / l2).coerceIn(0f, 1f)
+        return d(px, py, ax + t * vx, ay + t * vy)
+    }
+    /**
+     * pose: upright picture coordinates 0..1; w,h: picture size in pixels; aim: aim point 0..1 (centre = 0.5,0.5).
+     * Zones are drawn from the body's own proportions: head from the ears, heart a small disc left of the chest
+     * centre (the person's left), neck between chin and shoulders.
+     */
+    fun at(pose: List<P>, w: Int, h: Int, aimX: Float = 0.5f, aimY: Float = 0.5f): ZoneRead {
+        fun X(i: Int) = pose[i].x * w; fun Y(i: Int) = pose[i].y * h
+        val ax = aimX * w; val ay = aimY * h
+        val shW = d(X(11), Y(11), X(12), Y(12)).coerceAtLeast(4f)
+        val smx = (X(11) + X(12)) / 2; val smy = (Y(11) + Y(12)) / 2
+        val hmx = (X(23) + X(24)) / 2; val hmy = (Y(23) + Y(24)) / 2
+        val earW = d(X(7), Y(7), X(8), Y(8))
+        val headR = maxOf(earW * 0.62f, shW * 0.3f)
+        val hcx = X(0); val hcy = Y(0) - headR * 0.15f
+        // heart: 35% down the torso, shifted toward the person's left shoulder (landmark 11)
+        val hx = smx + (hmx - smx) * 0.32f + (X(11) - smx) * 0.28f
+        val hy = smy + (hmy - smy) * 0.32f
+        val heartR = shW * 0.11f
+        val neckTop = hcy + headR; val neckR = headR * 0.55f
+        val zone = when {
+            d(ax, ay, hcx, hcy) <= headR -> "head"
+            seg(ax, ay, hcx, neckTop, smx, smy) <= neckR && ay < smy + shW * 0.05f -> "neck"
+            d(ax, ay, hx, hy) <= heartR -> "heart"
+            d(ax, ay, X(11), Y(11)) <= shW * 0.2f || d(ax, ay, X(12), Y(12)) <= shW * 0.2f -> "shoulder"
+            inTorso(ax, ay, X(11), Y(11), X(12), Y(12), X(24), Y(24), X(23), Y(23)) -> if (ay > hy + heartR && ay < smy + (hmy - smy) * 0.65f) "lower chest" else "torso"
+            seg(ax, ay, X(11), Y(11), X(13), Y(13)) <= shW * 0.13f || seg(ax, ay, X(13), Y(13), X(15), Y(15)) <= shW * 0.11f ||
+                seg(ax, ay, X(12), Y(12), X(14), Y(14)) <= shW * 0.13f || seg(ax, ay, X(14), Y(14), X(16), Y(16)) <= shW * 0.11f -> "arm"
+            seg(ax, ay, X(23), Y(23), X(25), Y(25)) <= shW * 0.16f || seg(ax, ay, X(25), Y(25), X(27), Y(27)) <= shW * 0.13f ||
+                seg(ax, ay, X(24), Y(24), X(26), Y(26)) <= shW * 0.16f || seg(ax, ay, X(26), Y(26), X(28), Y(28)) <= shW * 0.13f -> "leg"
+            else -> "miss"
+        }
+        return ZoneRead(zone, headR * 2, heartR * 2, neckR * 2)
+    }
+    private fun inTorso(px: Float, py: Float, vararg q: Float): Boolean {
+        var inside = false; var j = 3
+        for (i in 0 until 4) {
+            val xi = q[i * 2]; val yi = q[i * 2 + 1]; val xj = q[j * 2]; val yj = q[j * 2 + 1]
+            if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
+    }
+}

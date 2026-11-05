@@ -34,7 +34,16 @@ jobs:
           curl -fsSL -o app/src/main/assets/pose_landmarker_full.task $base/pose_landmarker_full/float16/latest/pose_landmarker_full.task
           ls -la app/src/main/assets
 
-      - name: Checks (distance maths and marker finder, computer only)
+      - name: Fonts (Chakra Petch, Share Tech Mono; SIL Open Font License)
+        run: |
+          mkdir -p app/src/main/res/font
+          g=https://github.com/google/fonts/raw/main/ofl
+          curl -fsSL -o app/src/main/res/font/chakra_semibold.ttf $g/chakrapetch/ChakraPetch-SemiBold.ttf
+          curl -fsSL -o app/src/main/res/font/chakra_bold.ttf $g/chakrapetch/ChakraPetch-Bold.ttf
+          curl -fsSL -o app/src/main/res/font/share_tech_mono.ttf $g/sharetechmono/ShareTechMono-Regular.ttf
+          ls -la app/src/main/res/font
+
+      - name: Checks (distance maths, hit zones, motion rules, marker finder, test plans; computer only)
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Build APK
