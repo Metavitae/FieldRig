@@ -124,7 +124,7 @@ object LinkHub {
     // ---------------- battery ----------------
 
     fun battery(c: Context? = null): Int = try {
-        val ctx = c ?: if (::app.isInitialized) app else return -1
+        val ctx = c ?: if (::app.isInitialized) app else throw IllegalStateException("no context")
         val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val l = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1; val s = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         if (l < 0) -1 else l * 100 / s

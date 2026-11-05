@@ -129,7 +129,8 @@ object Zones {
      * centre (the person's left), neck between chin and shoulders.
      */
     fun at(pose: List<P>, w: Int, h: Int, aimX: Float = 0.5f, aimY: Float = 0.5f): ZoneRead {
-        fun X(i: Int) = pose[i].x * w; fun Y(i: Int) = pose[i].y * h
+        fun X(i: Int): Float = pose[i].x * w
+        fun Y(i: Int): Float = pose[i].y * h
         val ax = aimX * w; val ay = aimY * h
         val shW = d(X(11), Y(11), X(12), Y(12)).coerceAtLeast(4f)
         val smx = (X(11) + X(12)) / 2; val smy = (Y(11) + Y(12)) / 2
