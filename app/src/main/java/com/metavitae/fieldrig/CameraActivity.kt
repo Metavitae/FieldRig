@@ -49,6 +49,7 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import java.util.ArrayDeque
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -98,6 +99,22 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
     private val frameTimes = ArrayDeque<Long>()
     private var lastTs = 0L
 
+    // Self-test (Handloft style): coded steps, spoken, counted down, judged, written to tests.csv.
+    private lateinit var voice: Voice
+    private lateinit var controls: LinearLayout
+    private lateinit var testPanel: LinearLayout
+    private lateinit var testWords: TextView
+    private lateinit var testResult: TextView
+    private lateinit var sunBtn: android.widget.Button
+    private lateinit var shadeBtn: android.widget.Button
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var testOn = false
+    @Volatile private var sample: TestPlan.CamSample? = null
+    private var testIdx = 0
+    private var testRun = 0 // a stop or restart makes old timers do nothing
+    private var testLight = "Sun"
+    private val testDone = mutableListOf<Pair<TestPlan.CamStep, TestPlan.CamSample>>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -110,7 +127,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         readout = TextView(this).apply { textSize = 13f; setTextColor(Color.WHITE); setBackgroundColor(Color.argb(150, 0, 0, 0)); setPadding(dp(8), dp(6), dp(8), dp(6)); typeface = android.graphics.Typeface.MONOSPACE }
         camBox.addView(readout, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); setPadding(dp(10), dp(4), dp(10), dp(8)) }
+        controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); setPadding(dp(10), dp(4), dp(10), dp(8)) }
         zoomText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f }
         zoomBar = SeekBar(this).apply { max = 1000 }
         zoomBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -124,16 +141,29 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         controls.addView(row(spinner(heights.map { "Height %.2f m".format(it) }, heights.indexOf(1.70f)) { heightM = heights[it] },
             spinner(models.map { it.first }) { if (model != it) { model = it; loadModel() } }))
         val logBtn = Ui.button(this, "LOG THIS") { logRow() }.apply { textSize = 20f; minHeight = dp(64) }
-        controls.addView(logBtn)
+        val testBtn = Ui.button(this, "TEST") { startTest() }.apply { textSize = 20f; minHeight = dp(64) }
+        controls.addView(row(logBtn, testBtn))
         saved = TextView(this).apply { setTextColor(Color.rgb(0xfa, 0xcc, 0x15)); textSize = 13f }
         controls.addView(saved)
 
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         page.addView(camBox, LinearLayout.LayoutParams(-1, 0, 1f))
         page.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        testPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG); setPadding(dp(14), dp(10), dp(14), dp(12)); visibility = View.GONE }
+        testWords = TextView(this).apply { setTextColor(Color.WHITE); textSize = 20f }
+        testResult = TextView(this).apply { setTextColor(Color.rgb(0xfa, 0xcc, 0x15)); textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE }
+        sunBtn = Ui.button(this, TestPlan.t("Sun · start", "Sol · empezar")) { lightPicked("Sun") }.apply { textSize = 18f; minHeight = dp(60) }
+        shadeBtn = Ui.button(this, TestPlan.t("Shade · start", "Sombra · empezar")) { lightPicked("Shade") }.apply { textSize = 18f; minHeight = dp(60) }
+        testPanel.addView(testWords)
+        testPanel.addView(row(sunBtn, shadeBtn))
+        testPanel.addView(testResult)
+        testPanel.addView(row(Ui.button(this, TestPlan.t("Skip this distance", "Saltar esta distancia")) { skipDistance() },
+            Ui.button(this, TestPlan.t("Stop test", "Parar prueba")) { stopTest(TestPlan.t("Test stopped.", "Prueba detenida.")) }))
+        page.addView(testPanel, LinearLayout.LayoutParams(-1, -2))
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
+        voice = Voice(this)
         loadModel()
         startCamera()
         tick()
@@ -223,7 +253,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
     private fun analyse(up: Bitmap) {
         picH = up.height
         val now = SystemClock.uptimeMillis()
-        if (mode == 1) {
+        if (mode == 1 || testOn) {
             // Marker: shrink to about 120 x 160 and look for the largest patch of the colour.
             val w = 120; val h = (120f * up.height / up.width).toInt()
             val small = Bitmap.createScaledBitmap(up, w, h, true)
@@ -231,9 +261,8 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
             val m = Geometry.findMarker(px, w, h, colour)
             lastMarker = m
             synchronized(markerHits) { markerHits.addLast(now to m.seen); trim(markerHits, now) }
-            countFrame(now)
-            overlay.postInvalidate()
-            return
+            sample?.let { synchronized(it) { it.addMarker(m) } }
+            if (mode == 1) { countFrame(now); overlay.postInvalidate(); return }
         }
         val lmk = landmarker ?: return
         busy = true
@@ -253,6 +282,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
             lastBody = Geometry.read(pose, picH, focalBasePx * picH * zoom, heightM)
         }
         synchronized(bodyHits) { bodyHits.addLast(now to (lastBody?.allFour == true)); trim(bodyHits, now) }
+        sample?.let { synchronized(it) { it.addBody(lastBody) } }
         overlay.postInvalidate()
     }
 
@@ -302,6 +332,132 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         try { getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE)) } catch (_: Exception) {}
     }
 
+    // ---------- self-test ----------
+
+    private fun startTest() {
+        if (testOn) return
+        testOn = true; testRun++; testIdx = 0; testDone.clear(); sample = null
+        mode = 0
+        controls.visibility = View.GONE; testPanel.visibility = View.VISIBLE
+        testResult.text = ""
+        promptDistance()
+    }
+
+    /** New distance: the person sets the helper there, then picks sun or shade, which also starts the tries. */
+    private fun promptDistance() {
+        val st = TestPlan.CAM_STEPS[testIdx]
+        val w = TestPlan.t("Helper at ${st.metres} metres, standing, wearing the ${colour.name.lowercase()} marker. Then tap Sun or Shade.",
+            "Ayudante a ${st.metres} metros, de pie, con el marcador ${colourEs()}. Luego toca Sol o Sombra.")
+        testWords.text = "${st.code.take(3)} · " + w
+        sunBtn.visibility = View.VISIBLE; shadeBtn.visibility = View.VISIBLE
+        voice.say(w)
+    }
+
+    private fun colourEs() = when (colour.name) { "Orange" -> "naranja"; "Green" -> "verde"; "Pink" -> "rosa"; else -> "azul" }
+
+    private fun lightPicked(l: String) {
+        if (!testOn || sunBtn.visibility != View.VISIBLE) return
+        testLight = l
+        sunBtn.visibility = View.GONE; shadeBtn.visibility = View.GONE
+        runTry()
+    }
+
+    private fun runTry() {
+        val run = testRun
+        val st = TestPlan.CAM_STEPS[testIdx]
+        val z = camera?.cameraInfo?.zoomState?.value
+        val target = if (st.maxZoom) (z?.maxZoomRatio ?: 1f) else 1f
+        camera?.cameraControl?.setZoomRatio(target)
+        val w = if (st.tryNo == 1 && st.maxZoom) TestPlan.t("Zooming in all the way. Aim at the helper again. Try 1.", "Zoom al máximo. Apunta otra vez al ayudante. Intento 1.")
+            else TestPlan.t("Aim at the helper. Try ${st.tryNo}.", "Apunta al ayudante. Intento ${st.tryNo}.")
+        testWords.text = "${st.code} · $w"
+        voice.say(w)
+        waitVoiceThen(run) { countdown(run, 3) }
+    }
+
+    private fun waitVoiceThen(run: Int, then: () -> Unit) {
+        if (run != testRun) return
+        if (voice.speaking) ui.postDelayed({ waitVoiceThen(run, then) }, 200) else ui.postDelayed({ if (run == testRun) then() }, 300)
+    }
+
+    private fun countdown(run: Int, n: Int) {
+        if (run != testRun) return
+        if (n == 0) {
+            voice.buzz(250)
+            testWords.text = TestPlan.CAM_STEPS[testIdx].code + " · " + TestPlan.t("Measuring… hold still.", "Midiendo… no te muevas.")
+            sample = TestPlan.CamSample()
+            ui.postDelayed({ finishTry(run) }, TestPlan.SAMPLE_MS)
+            return
+        }
+        testWords.text = TestPlan.CAM_STEPS[testIdx].code + " · $n"
+        voice.buzz(60)
+        ui.postDelayed({ countdown(run, n - 1) }, 1000)
+    }
+
+    private fun finishTry(run: Int) {
+        if (run != testRun) return
+        val st = TestPlan.CAM_STEPS[testIdx]
+        val s = sample ?: return
+        sample = null
+        val pass = synchronized(s) { TestPlan.camPass(s) }
+        testDone += st to s
+        val err = s.errorPc(st.metres)
+        Logbook.append(this, "camera-tests",
+            "time,phone,code,real_m,zoom,light,model,frames,all_four_pc,head_pc,torso_pc,arms_pc,legs_pc,marker_colour,marker_pc,dist_median_m,dist_error_pc,pass",
+            listOf(Logbook.now(), Build.MODEL, st.code, st.metres, zoom, testLight, models[model].second.removeSuffix(".task"), s.frames,
+                s.pc(s.allFour, s.frames), s.pc(s.head, s.frames), s.pc(s.torso, s.frames), s.pc(s.arms, s.frames), s.pc(s.legs, s.frames),
+                colour.name, s.pc(s.markerSeen, s.markerFrames), s.median(), err ?: "", pass))
+        testResult.text = "${st.code}: " + (if (pass) "✓" else "✗") +
+            " body ${s.pc(s.allFour, s.frames)}% · marker ${s.pc(s.markerSeen, s.markerFrames)}% · " +
+            (if (s.median() > 0) "%.1f m (%+d%%)".format(Locale.US, s.median(), err) else "no distance")
+        voice.say(if (pass) TestPlan.t("Got it.", "Bien.") else TestPlan.t("Missed.", "Fallado."))
+        testIdx++
+        if (testIdx >= TestPlan.CAM_STEPS.size) { waitVoiceThen(run) { finishTest() }; return }
+        val next = TestPlan.CAM_STEPS[testIdx]
+        waitVoiceThen(run) { if (next.metres != st.metres) promptDistance() else runTry() }
+    }
+
+    private fun skipDistance() {
+        if (!testOn) return
+        val m = TestPlan.CAM_STEPS[testIdx].metres
+        testRun++; sample = null
+        while (testIdx < TestPlan.CAM_STEPS.size && TestPlan.CAM_STEPS[testIdx].metres == m) testIdx++
+        if (testIdx >= TestPlan.CAM_STEPS.size) finishTest() else promptDistance()
+    }
+
+    /** One line per distance: body found at 1x and at full zoom, marker seen, distance error. */
+    private fun summary(): String = TestPlan.DISTANCES.mapNotNull { m ->
+        val rows = testDone.filter { it.first.metres == m }
+        if (rows.isEmpty()) return@mapNotNull null
+        fun ok(z: Boolean) = rows.filter { it.first.maxZoom == z }.let { r -> "${r.count { TestPlan.camPass(it.second) }}/${r.size}" }
+        val mk = rows.map { it.second.pc(it.second.markerSeen, it.second.markerFrames) }.average().toInt()
+        val errs = rows.mapNotNull { it.second.errorPc(m) }
+        "%2d m  1x %s  max %s  marker %d%%  dist %s".format(Locale.US, m, ok(false), ok(true), mk,
+            if (errs.isEmpty()) "–" else "%+d%%".format(errs.sorted()[errs.size / 2]))
+    }.joinToString("\n")
+
+    private fun finishTest() {
+        testRun++
+        val passed = testDone.count { TestPlan.camPass(it.second) }
+        val sum = summary()
+        val w = TestPlan.t("Test finished. Body found in $passed of ${testDone.size} tries.", "Prueba terminada. Cuerpo encontrado en $passed de ${testDone.size} intentos.")
+        Logbook.append(this, "camera-tests", "", listOf(Logbook.now(), Build.MODEL, "SUMMARY", "", "", "", "", "", "", "", "", "", "", colour.name, "", "", "", "$passed/${testDone.size}"))
+        voice.say(w)
+        testOn = false
+        testWords.text = w
+        testResult.text = sum + "\n\n" + TestPlan.t("Saved in camera-tests.csv. Back on the start screen: Save logs to Downloads.", "Guardado en camera-tests.csv. En la pantalla de inicio: Save logs to Downloads.")
+        sunBtn.visibility = View.GONE; shadeBtn.visibility = View.GONE
+        ui.postDelayed({ if (!testOn) { testPanel.visibility = View.GONE; controls.visibility = View.VISIBLE; saved.text = testResult.text } }, 15_000)
+    }
+
+    private fun stopTest(msg: String) {
+        if (!testOn) { testPanel.visibility = View.GONE; controls.visibility = View.VISIBLE; return }
+        testRun++; testOn = false; sample = null
+        voice.say(msg)
+        testPanel.visibility = View.GONE; controls.visibility = View.VISIBLE
+        saved.text = msg + if (testDone.isNotEmpty()) "\n" + summary() else ""
+    }
+
     // ---------- compass and tilt ----------
 
     override fun onResume() {
@@ -322,7 +478,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         headingDeg = h
     }
 
-    override fun onDestroy() { exec.execute { landmarker?.close(); landmarker = null }; super.onDestroy() }
+    override fun onDestroy() { testRun++; voice.close(); exec.execute { landmarker?.close(); landmarker = null }; super.onDestroy() }
 
     // ---------- drawing ----------
 

@@ -67,6 +67,17 @@ class LinkActivity : ComponentActivity() {
     private var passed = 0
     private val eventLines = ArrayDeque<String>()
 
+    // Self-test on the walking (Receiver) phone, Handloft style: spoken steps, countdown, judged, written to tests.csv.
+    private lateinit var voice: Voice
+    private lateinit var placeSpinner: Spinner
+    private lateinit var testBox: android.widget.LinearLayout
+    private lateinit var testWords: TextView
+    private lateinit var testResult: TextView
+    private lateinit var goBtn: android.widget.Button
+    private var testOn = false; private var testIdx = 0; private var testRun = 0
+    private var winStartGot = 0; private val winDelays = mutableListOf<Long>(); private var winHops = mutableSetOf<Int>()
+    private val testLines = mutableListOf<String>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -76,13 +87,24 @@ class LinkActivity : ComponentActivity() {
         col.addView(Ui.text(this, "Turn Bluetooth and Location on. Internet and mobile data can stay off. " +
                 "Pick a role on each phone, then press Start on all of them."))
         col.addView(spinner(roles) { role = it; relayOnly.visibility = if (it == 1) View.VISIBLE else View.GONE })
-        col.addView(spinner(places) { place = it; if (running) note("place → ${places[it]}") })
+        placeSpinner = spinner(places) { place = it; if (running) note("place → ${places[it]}") }
+        col.addView(placeSpinner)
         relayOnly = CheckBox(this).apply {
             text = "Count only messages that came through the relay"; setTextColor(Color.WHITE); visibility = View.GONE
         }
         col.addView(relayOnly)
         col.addView(Ui.button(this, "Start") { start() })
         col.addView(Ui.button(this, "Stop") { stop() })
+        col.addView(Ui.button(this, TestPlan.t("TEST (on the Receiver phone, the one that walks)", "TEST (en el Receptor, el que camina)")) { startTest() })
+        testBox = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; visibility = View.GONE; setPadding(0, 24, 0, 8) }
+        testWords = TextView(this).apply { setTextColor(Color.WHITE); textSize = 20f }
+        testResult = TextView(this).apply { setTextColor(Color.rgb(0xfa, 0xcc, 0x15)); textSize = 14f; typeface = android.graphics.Typeface.MONOSPACE }
+        goBtn = Ui.button(this, TestPlan.t("I'm there · go", "Ya llegué · empezar")) { go() }.apply { textSize = 20f; minHeight = 170 }
+        testBox.addView(testWords); testBox.addView(goBtn)
+        testBox.addView(Ui.button(this, TestPlan.t("Skip this step", "Saltar este paso")) { skip() })
+        testBox.addView(Ui.button(this, TestPlan.t("Stop test", "Parar prueba")) { stopTest() })
+        testBox.addView(testResult)
+        col.addView(testBox)
         info = TextView(this).apply { textSize = 16f; setTextColor(Color.WHITE); typeface = android.graphics.Typeface.MONOSPACE; setPadding(0, 16, 0, 16) }
         col.addView(info)
         col.addView(Ui.text(this, "Signal strength: Nearby Connections does not report it, so it is not logged. " +
@@ -90,6 +112,7 @@ class LinkActivity : ComponentActivity() {
         events = Ui.text(this, "")
         col.addView(events)
         setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(col) })
+        voice = Voice(this)
         refresh()
     }
 
@@ -135,7 +158,7 @@ class LinkActivity : ComponentActivity() {
         refresh()
     }
 
-    override fun onDestroy() { stop(); super.onDestroy() }
+    override fun onDestroy() { testRun++; stop(); voice.close(); super.onDestroy() }
 
     // ---------- finding and linking ----------
 
@@ -223,6 +246,8 @@ class LinkActivity : ComponentActivity() {
                 if (firstSeq < 0) firstSeq = s
                 if (s > maxSeq) maxSeq = s
                 hostRtt = f.getOrNull(4)?.toLongOrNull() ?: -1L
+                if (testOn && hostRtt >= 0) winDelays += hostRtt / 2
+                if (testOn) winHops += hops
                 client.sendPayload(from, Payload.fromBytes("E|$s|$sent|0".toByteArray()))
                 log("message", s, hops, hostRtt, gap)
             }
@@ -233,6 +258,109 @@ class LinkActivity : ComponentActivity() {
             }
         }
         refresh()
+    }
+
+    // ---------- self-test ----------
+
+    private fun startTest() {
+        if (testOn) return
+        if (role != 1 || !running) {
+            val w = TestPlan.t("First: Host phone on Start. This phone: Receiver, then Start. Then TEST.", "Primero: el Anfitrión en Start. Este teléfono: Receiver y Start. Luego TEST.")
+            note(w); voice.say(w); return
+        }
+        testOn = true; testRun++; testIdx = 0; testLines.clear()
+        testBox.visibility = View.VISIBLE; testResult.text = ""
+        prompt()
+    }
+
+    private fun prompt() {
+        val st = TestPlan.LINK_STEPS[testIdx]
+        val w = TestPlan.t(st.en, st.es) + " " + TestPlan.t("Then tap: I'm there.", "Luego toca: Ya llegué.")
+        testWords.text = "${st.code} · $w"
+        goBtn.visibility = View.VISIBLE
+        voice.say(w)
+    }
+
+    private fun go() {
+        if (!testOn || goBtn.visibility != View.VISIBLE) return
+        goBtn.visibility = View.GONE
+        val st = TestPlan.LINK_STEPS[testIdx]
+        placeSpinner.setSelection(places.indexOf(st.place).coerceAtLeast(0))
+        relayOnly.isChecked = st.code == "LR"
+        val run = testRun
+        voice.say(TestPlan.t("Stand still for one minute. Starting in 3.", "Quédate quieto un minuto. Empieza en 3."))
+        countdown(run, 3)
+    }
+
+    private fun countdown(run: Int, n: Int) {
+        if (run != testRun) return
+        val st = TestPlan.LINK_STEPS[testIdx]
+        if (n == 0) {
+            voice.buzz(250)
+            winStartGot = got; winDelays.clear(); winHops.clear()
+            log("test-start:${st.code}", -1, -1, -1L)
+            measuring(run, st.seconds)
+            return
+        }
+        testWords.text = "${st.code} · $n"; voice.buzz(60)
+        ui.postDelayed({ countdown(run, n - 1) }, 1000)
+    }
+
+    private fun measuring(run: Int, left: Int) {
+        if (run != testRun) return
+        val st = TestPlan.LINK_STEPS[testIdx]
+        if (left <= 0) { finishStep(run); return }
+        testWords.text = "${st.code} · " + TestPlan.t("measuring, $left s left · got ${got - winStartGot}", "midiendo, faltan $left s · llegaron ${got - winStartGot}")
+        if (left == 30) voice.say(TestPlan.t("Half way.", "Vamos a la mitad."))
+        ui.postDelayed({ measuring(run, left - 1) }, 1000)
+    }
+
+    private fun finishStep(run: Int) {
+        val st = TestPlan.LINK_STEPS[testIdx]
+        val n = got - winStartGot
+        val expected = st.seconds / 2
+        val pass = TestPlan.linkPass(n, expected)
+        val delay = if (winDelays.isEmpty()) -1L else winDelays.sorted()[winDelays.size / 2]
+        val via = when { winHops.isEmpty() -> ""; winHops.all { it == 0 } -> "direct"; winHops.all { it > 0 } -> "relay"; else -> "both" }
+        val type = connected.keys.joinToString("+") { quality(bandwidth[it] ?: 0) }
+        Logbook.append(this, "link-tests",
+            "time,phone,code,place,seconds,expected,got,got_pc,delay_median_ms,came_via,link_type,pass",
+            listOf(Logbook.now(), Build.MODEL, st.code, st.place, st.seconds, expected, n, n * 100 / expected, if (delay < 0) "" else delay, via, type, pass))
+        val line = "%-4s %-13s %2d/%d %s %s".format(st.code, st.place, n, expected, if (pass) "✓" else "✗", if (delay >= 0) "${delay}ms" else "")
+        testLines += line
+        testResult.text = testLines.joinToString("\n")
+        voice.say(TestPlan.t("Got $n of $expected.", "Llegaron $n de $expected."))
+        next(run)
+    }
+
+    private fun next(run: Int) {
+        testIdx++
+        relayOnly.isChecked = false
+        if (testIdx >= TestPlan.LINK_STEPS.size) {
+            testOn = false; testRun++
+            val ok = testLines.count { it.contains("✓") }
+            val w = TestPlan.t("Test finished. $ok of ${testLines.size} places passed. Come back to the host phone.", "Prueba terminada. Pasaron $ok de ${testLines.size} lugares. Regresa al teléfono anfitrión.")
+            Logbook.append(this, "link-tests", "", listOf(Logbook.now(), Build.MODEL, "SUMMARY", "", "", "", "", "", "", "", "", "$ok/${testLines.size}"))
+            testWords.text = w; goBtn.visibility = View.GONE
+            ui.postDelayed({ voice.say(w) }, 1500)
+            return
+        }
+        ui.postDelayed({ if (run == testRun) prompt() }, 1800)
+    }
+
+    private fun skip() {
+        if (!testOn) return
+        testRun++
+        val run = testRun
+        testLines += "%-4s skipped".format(TestPlan.LINK_STEPS[testIdx].code)
+        testResult.text = testLines.joinToString("\n")
+        next(run)
+    }
+
+    private fun stopTest() {
+        testRun++; testOn = false; relayOnly.isChecked = false
+        testBox.visibility = View.GONE
+        voice.say(TestPlan.t("Test stopped.", "Prueba detenida."))
     }
 
     // ---------- screen and log ----------
