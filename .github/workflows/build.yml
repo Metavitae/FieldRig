@@ -30,17 +30,18 @@ jobs:
         run: |
           mkdir -p app/src/main/assets
           base=https://storage.googleapis.com/mediapipe-models/pose_landmarker
-          curl -fsSL -o app/src/main/assets/pose_landmarker_lite.task $base/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-          curl -fsSL -o app/src/main/assets/pose_landmarker_full.task $base/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+          curl -fsSL --retry 4 --retry-all-errors -o app/src/main/assets/pose_landmarker_lite.task $base/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+          curl -fsSL --retry 4 --retry-all-errors -o app/src/main/assets/pose_landmarker_full.task $base/pose_landmarker_full/float16/latest/pose_landmarker_full.task
           ls -la app/src/main/assets
 
       - name: Fonts (Chakra Petch, Share Tech Mono; SIL Open Font License)
         run: |
           mkdir -p app/src/main/res/font
-          g=https://github.com/google/fonts/raw/main/ofl
-          curl -fsSL -o app/src/main/res/font/chakra_semibold.ttf $g/chakrapetch/ChakraPetch-SemiBold.ttf
-          curl -fsSL -o app/src/main/res/font/chakra_bold.ttf $g/chakrapetch/ChakraPetch-Bold.ttf
-          curl -fsSL -o app/src/main/res/font/share_tech_mono.ttf $g/sharetechmono/ShareTechMono-Regular.ttf
+          get() { for u in "https://github.com/google/fonts/raw/main/ofl/$1" "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/$1"; do
+                    curl -fsSL --retry 4 --retry-all-errors --retry-delay 3 -o "$2" "$u" && return 0; done; return 1; }
+          get chakrapetch/ChakraPetch-SemiBold.ttf app/src/main/res/font/chakra_semibold.ttf
+          get chakrapetch/ChakraPetch-Bold.ttf app/src/main/res/font/chakra_bold.ttf
+          get sharetechmono/ShareTechMono-Regular.ttf app/src/main/res/font/share_tech_mono.ttf
           ls -la app/src/main/res/font
 
       - name: Checks (distance maths, hit zones, motion rules, marker finder, test plans; computer only)
