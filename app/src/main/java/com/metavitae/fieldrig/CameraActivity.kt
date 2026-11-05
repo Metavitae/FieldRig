@@ -514,7 +514,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         if (isFinishing) return
         compass.heading = headingDeg
         val link = if (LinkHub.running) "${LinkHub.type.code} ${LinkHub.linkKind()} · ${LinkHub.peers.size} linked" else "link off"
-        telem.text = "SAT $satsUsed/$sats · NET $link · ▮ ${LinkHub.battery(this@CameraActivity).takeIf { it >= 0 } ?: "–"}% · tilt %+.0f° · %d fps %s".format(Locale.US, tiltDeg, fps(), delegateNote)
+        telem.text = "SAT $satsUsed/$sats · NET $link · ▮ ${LinkHub.battery(this@CameraActivity).takeIf { it >= 0 } ?: "–"}% · " + "tilt %+.0f° · %d fps %s".format(Locale.US, tiltDeg, fps(), delegateNote)
         val b = lastBody
         partsRow.removeAllViews()
         if (mode != Mode.MARKER) listOf("Head" to b?.head, "Torso" to b?.torso, "Arms" to b?.arms, "Legs" to b?.legs).forEach { (n, ok) ->
