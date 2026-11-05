@@ -88,6 +88,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
     private lateinit var lightRow: LinearLayout
     private lateinit var goBtn: Button
     private lateinit var voice: Voice
+    private lateinit var flash: View
 
     private val ui = Handler(Looper.getMainLooper())
     private val exec = Executors.newSingleThreadExecutor()
@@ -181,24 +182,30 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         // top: compass + telemetry + mode chips
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(6), dp(10), 0) }
         compass = CompassTape(this); top.addView(compass, LinearLayout.LayoutParams(-1, dp(44)))
-        telem = Hud.num(this, "", 13f, Hud.DIM).apply { gravity = Gravity.CENTER }; top.addView(telem, Hud.lp(c = this, top = 2))
+        telem = Hud.num(this, "", 14f, Hud.INK).apply { setLineSpacing(0f, 1.3f) }
         modeChips = Mode.values().map { m -> Hud.chip(this, when (m) { Mode.LIVE -> "LIVE"; Mode.SHOT -> "AT SHOOT"; Mode.MARKER -> "MARKER" }, m == mode) { setMode(m) } }
         top.addView(Hud.row(this, *modeChips.toTypedArray(), gap = 6), Hud.lp(c = this, top = 6))
-        partsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        top.addView(partsRow, Hud.lp(c = this, top = 6))
+        partsRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP)); topBar = top
 
-        // left: readouts
-        val read = Hud.panel(this, pad = 10)
-        read.addView(Hud.lab(this, "Distance"))
-        readDist = Hud.num(this, "–", 30f, Hud.ACT); read.addView(readDist)
-        read.addView(Hud.lab(this, "All four seen").apply { setPadding(0, dp(6), 0, 0) })
-        readFour = Hud.num(this, "0%", 20f); read.addView(readFour)
-        read.addView(Hud.lab(this, "Under the sight").apply { setPadding(0, dp(6), 0, 0) })
-        readZone = Hud.num(this, "–", 18f, Hud.INK); read.addView(readZone)
-        read.addView(Hud.lab(this, "Head · heart px").apply { setPadding(0, dp(6), 0, 0) })
-        readPx = Hud.num(this, "–", 16f); read.addView(readPx)
-        root.addView(read, FrameLayout.LayoutParams(dp(132), -2, Gravity.START or Gravity.TOP).apply { setMargins(dp(10), dp(170), 0, 0) })
+        // cinematic layer over the picture (under the controls)
+        root.addView(FxLayer(this), FrameLayout.LayoutParams(-1, -1))
+        flash = View(this).apply { setBackgroundColor(0xFFFFC870.toInt()); alpha = 0f }
+        root.addView(flash, FrameLayout.LayoutParams(-1, -1))
+
+        // left: hub stack (depth swap) · AIM / BODY / NET / CLEAR
+        fun hub() = Hud.panel(this, pad = 10)
+        val aim = hub()
+        aim.addView(Hud.lab(this, "Distance")); readDist = Hud.num(this, "–", 30f, Hud.ACT); aim.addView(readDist)
+        aim.addView(Hud.lab(this, "Under the sight").apply { setPadding(0, dp(6), 0, 0) }); readZone = Hud.num(this, "–", 18f, Hud.INK); aim.addView(readZone)
+        aim.addView(Hud.lab(this, "Head · heart px").apply { setPadding(0, dp(6), 0, 0) }); readPx = Hud.num(this, "–", 16f); aim.addView(readPx)
+        val body = hub()
+        body.addView(Hud.lab(this, "All four seen")); readFour = Hud.num(this, "0%", 26f); body.addView(readFour)
+        body.addView(partsRow, Hud.lp(c = this, top = 6))
+        val net = hub()
+        net.addView(Hud.lab(this, "Satellites · net · cell")); net.addView(telem, Hud.lp(c = this, top = 4))
+        val stack = DepthStack(this, listOf(aim, body, net), listOf("AIM", "BODY", "NET"))
+        root.addView(stack, FrameLayout.LayoutParams(dp(206), -2, Gravity.START or Gravity.TOP).apply { setMargins(dp(10), dp(124), 0, 0) })
 
         // right: zoom rail
         val zr = Hud.panel(this, pad = 6).apply { gravity = Gravity.CENTER_HORIZONTAL }
@@ -207,7 +214,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         zr.addView(Hud.ghost(this, "−") { zoomStep(-1) }.apply { textSize = 22f }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { topMargin = dp(4) })
         zr.addView(Hud.ghost(this, "MAX") { camera?.cameraInfo?.zoomState?.value?.let { camera?.cameraControl?.setZoomRatio(it.maxZoomRatio) } }.apply { textSize = 11f; letterSpacing = 0f; setPadding(0, 0, 0, 0); minWidth = 0; minimumWidth = 0 }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(6) })
         zr.addView(Hud.ghost(this, "1×") { camera?.cameraControl?.setZoomRatio(1f) }.apply { textSize = 12f; letterSpacing = 0f; setPadding(0, 0, 0, 0); minWidth = 0; minimumWidth = 0 }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(4) })
-        root.addView(zr, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { setMargins(0, dp(170), dp(10), 0) })
+        root.addView(zr, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { setMargins(0, dp(140), dp(10), 0) })
 
         // bottom: info line, settings, plan picker, fire cluster
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(10), dp(14)) }
@@ -219,7 +226,10 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         val fire = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         burstChips = listOf(3, 8, 15).map { n -> Hud.chip(this, "$n", n == burstSize) { burstSize = n; burstChips.forEachIndexed { i, b -> Hud.setOn(b, listOf(3, 8, 15)[i] == n) } } }
-        leftCol.addView(Hud.row(this, Hud.lab(this, "Burst").apply { gravity = Gravity.CENTER }, *burstChips.toTypedArray(), gap = 4))
+        val burstRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        burstRow.addView(Hud.lab(this, "Burst"), LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
+        burstChips.forEach { burstRow.addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) }) }
+        leftCol.addView(burstRow)
         leftCol.addView(Hud.row(this,
             Hud.ghost(this, "TEST") { togglePanel(planPanel) },
             Hud.ghost(this, "SET") { togglePanel(settings) }, gap = 6), Hud.lp(c = this, top = 6))
@@ -232,6 +242,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
             background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Hud.ACT); setStroke(dp(2), 0xFFFFE3A6.toInt()) }
             stateListAnimator = null; setOnClickListener { bigPress() }
         }
+        Motion2.pulse(bigBtn); Motion2.press(bigBtn)
         fw.addView(bigBtn, FrameLayout.LayoutParams(dp(108), dp(108), Gravity.CENTER))
         fire.addView(fw, LinearLayout.LayoutParams(dp(132), dp(132)).apply { leftMargin = dp(10) })
         bottom.addView(fire, Hud.lp(c = this, top = 8))
@@ -430,6 +441,9 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         b.lastGyro = SystemClock.elapsedRealtime()
         burst = b; burstLeft = burstSize
         SoundFx.shot(); voice.buzz(40)
+        flash.alpha = 0.55f; flash.animate().alpha(0f).setDuration(260).start()
+        val content = findViewById<View>(android.R.id.content)
+        content.animate().translationY(-dp(9).toFloat()).setDuration(45).withEndAction { content.animate().translationY(0f).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator(2f)).start() }.start()
         ring.progress = 0f; ring.label = ""
         bigBtn.isEnabled = false
         // safety net: a burst that cannot fill (no frames) still ends
@@ -527,13 +541,13 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         if (isFinishing) return
         compass.heading = headingDeg
         val link = if (LinkHub.running) "${LinkHub.type.code} ${LinkHub.linkKind()} · ${LinkHub.peers.size} linked" else "link off"
-        telem.text = "SAT $satsUsed/$sats · NET $link · ▮ ${LinkHub.battery(this@CameraActivity).takeIf { it >= 0 } ?: "–"}% · " + "tilt %+.0f° · %d fps %s".format(Locale.US, tiltDeg, fps(), delegateNote)
+        telem.text = "SAT $satsUsed used / $sats seen\nNET $link\n▮ ${LinkHub.battery(this@CameraActivity).takeIf { it >= 0 } ?: "–"}% · " + "tilt %+.0f°\n%d fps %s".format(Locale.US, tiltDeg, fps(), delegateNote)
         val b = lastBody
         partsRow.removeAllViews()
         if (mode != Mode.MARKER) listOf("Head" to b?.head, "Torso" to b?.torso, "Arms" to b?.arms, "Legs" to b?.legs).forEach { (n, ok) ->
             val t = Hud.lab(this@CameraActivity, (if (ok == true) "✓ " else "✗ ") + n, if (ok == true) Hud.OK else Hud.RISK)
             t.setPadding(dp(8), dp(6), dp(8), dp(6)); t.background = Hud.Glass(this@CameraActivity, if (ok == true) 0x665BF0A0 else 0x55FF4D5E, 0x7A08161E, 5f)
-            partsRow.addView(t, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
+            partsRow.addView(t, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         }
         if (mode == Mode.MARKER) {
             val m = lastMarker
@@ -851,6 +865,7 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         private val bone = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = Hud.dp(c, 3f); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var wasOn = false; private var lockAt = 0L
         private val links = listOf(
             "torso" to listOf(11 to 12, 12 to 24, 24 to 23, 23 to 11), "arms" to listOf(11 to 13, 13 to 15, 12 to 14, 14 to 16),
             "legs" to listOf(23 to 25, 25 to 27, 24 to 26, 26 to 28), "head" to listOf(0 to 2, 0 to 5))
@@ -867,6 +882,12 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
             for (a in 0 until 4) { val ang = Math.toRadians(a * 90.0); val dx = Math.cos(ang).toFloat(); val dy = Math.sin(ang).toFloat()
                 cv.drawLine(cx + dx * (r + Hud.dp(context, 6f)), cy + dy * (r + Hud.dp(context, 6f)), cx + dx * (r + Hud.dp(context, 22f)), cy + dy * (r + Hud.dp(context, 22f)), line) }
             line.clearShadowLayer()
+            // steady ring: full when the phone is still, shrinks as the hand shakes
+            val steady = (1f - (abs(yawRate) / 1.2f)).coerceIn(0.08f, 1f)
+            line.color = 0xFF16343A.toInt(); line.strokeWidth = Hud.dp(context, 3f); val sr = r + Hud.dp(context, 30f)
+            cv.drawCircle(cx, cy, sr, line)
+            line.color = if (steady > 0.75f) Hud.LINE else Hud.ACT; line.strokeCap = Paint.Cap.ROUND
+            cv.drawArc(RectF(cx - sr, cy - sr, cx + sr, cy + sr), -90f, 360f * steady, false, line); line.strokeCap = Paint.Cap.BUTT
             fill.color = Hud.ACT; cv.drawCircle(cx, cy, Hud.dp(context, 3f), fill)
             if (burst != null) { line.color = Hud.ACT; line.strokeWidth = Hud.dp(context, 3f); cv.drawCircle(cx, cy, r + Hud.dp(context, 12f), line) }
 
@@ -887,9 +908,15 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
             if (xs.isNotEmpty()) {
                 val l = f.left + xs.min() * f.width() - 12; val t = f.top + ys.min() * f.height() - 16; val rr = f.left + xs.max() * f.width() + 12; val bb = f.top + ys.max() * f.height() + 12
                 val on = lastZone?.zone?.let { it != "miss" } == true
+                val now = SystemClock.uptimeMillis()
+                if (on && !wasOn) lockAt = now; wasOn = on
+                val snap = ((now - lockAt) / 300f).coerceIn(0f, 1f)
+                if (on && snap < 1f) { val sc = 1.45f - 0.45f * snap; val mx = (l + rr) / 2; val my = (t + bb) / 2; cv.save(); cv.scale(sc, sc, mx, my); postInvalidateOnAnimation() } else cv.save()
                 line.color = if (on) Hud.ACT else Hud.LINE; line.strokeWidth = Hud.dp(context, 2.5f); val k = Hud.dp(context, 14f)
+                if (on) line.setShadowLayer(Hud.dp(context, 6f), 0f, 0f, Hud.ACT)
                 cv.drawLine(l, t, l + k, t, line); cv.drawLine(l, t, l, t + k, line); cv.drawLine(rr, t, rr - k, t, line); cv.drawLine(rr, t, rr, t + k, line)
                 cv.drawLine(l, bb, l + k, bb, line); cv.drawLine(l, bb, l, bb - k, line); cv.drawLine(rr, bb, rr - k, bb, line); cv.drawLine(rr, bb, rr, bb - k, line)
+                line.clearShadowLayer(); cv.restore()
             }
             // head and heart zones, red
             lastZone?.let { z ->

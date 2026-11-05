@@ -69,7 +69,7 @@ class SoloActivity : ComponentActivity() {
         card.addView(words, Hud.lp(c = this, top = 12))
         ring = Ring(this); card.addView(ring, LinearLayout.LayoutParams(dp(140), dp(140)).apply { topMargin = dp(10); gravity = Gravity.CENTER_HORIZONTAL })
         big = Hud.act(this, "START") { bigPressed() }.apply { textSize = 22f; minHeight = dp(84) }
-        card.addView(big, Hud.lp(c = this, top = 10))
+        card.addView(big, Hud.lp(c = this, top = 10)); Motion2.pulse(big)
         no = Hud.ghost(this, t("NOT HEARD", "NO LO OÍ")) { answer(false) }.apply { minHeight = dp(70); textSize = 18f; visibility = View.GONE }
         card.addView(no, Hud.lp(c = this, top = 8))
         card.addView(Hud.row(this, Hud.ghost(this, t("Skip step", "Saltar paso")) { skip() }, Hud.ghost(this, t("Repeat", "Repetir")) { voice.say(words.text.toString()) }, Hud.ghost(this, t("Stop", "Parar")) { stopRun() }, gap = 6), Hud.lp(c = this, top = 10))
@@ -163,7 +163,7 @@ class SoloActivity : ComponentActivity() {
         val st = steps.getOrNull(idx) ?: return
         section.text = st.sec; code.text = "${st.code} · ${idx + 1} / ${steps.size}"
         (bar.layoutParams as FrameLayout.LayoutParams).width = (bar.parent as View).width * idx / steps.size; bar.requestLayout()
-        words.text = st.say; ring.label = ""; ring.sub = ""; ring.progress = 0f
+        Motion2.swapText(words, st.say); Motion2.swapText(section, st.sec); ring.label = ""; ring.sub = ""; ring.progress = 0f
         big.text = st.button; big.tag = "step"; big.isEnabled = true; big.alpha = 1f; no.visibility = View.GONE
         voice.say(st.say)
     }

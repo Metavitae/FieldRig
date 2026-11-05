@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.os.SystemClock
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -94,14 +96,15 @@ object Hud {
     fun act(c: Context, s: String, onClick: (View) -> Unit) = Button(c).apply {
         text = s; isAllCaps = false; textSize = 17f; letterSpacing = 0.12f; typeface = labelBold(c); setTextColor(ACT_DARK)
         background = Glass(c, 0xFFFFE3A6.toInt(), ACT, 10f); minHeight = dpi(c, 60); stateListAnimator = null
-        setOnClickListener(onClick)
+        setShadowLayer(0f, 0f, 0f, 0); elevation = dp(c, 6f); outlineSpotShadowColorCompat(this)
+        setOnClickListener(onClick); Motion2.press(this)
     }
 
     /** Secondary button: cyan glass. */
     fun ghost(c: Context, s: String, onClick: (View) -> Unit) = Button(c).apply {
         text = s; isAllCaps = false; textSize = 14f; letterSpacing = 0.1f; typeface = labelBold(c); setTextColor(INK)
         background = Glass(c, LINE_DIM, 0x2A5CE1E6, 8f); minHeight = dpi(c, 50); stateListAnimator = null
-        setOnClickListener(onClick)
+        setOnClickListener(onClick); Motion2.press(this)
     }
 
     /** A chip that can be picked; the picked one turns amber. */
@@ -109,6 +112,7 @@ object Hud {
         text = s; isAllCaps = false; textSize = 13f; letterSpacing = 0.1f; typeface = labelBold(c); minHeight = dpi(c, 48); minWidth = 0; minimumWidth = 0
         setPadding(dpi(c, 10), 0, dpi(c, 10), 0); stateListAnimator = null; setOnClickListener(onClick); setOn(this, on)
     }
+    private fun outlineSpotShadowColorCompat(v: View) { if (android.os.Build.VERSION.SDK_INT >= 28) { v.outlineSpotShadowColor = ACT; v.outlineAmbientShadowColor = ACT } }
     fun setOn(b: Button, on: Boolean) {
         b.setTextColor(if (on) ACT else INK)
         b.background = Glass(b.context, if (on) ACT else LINE_DIM, if (on) 0x29FFB020 else 0x145CE1E6, 7f)
@@ -215,6 +219,116 @@ class Steps(c: Context) : LinearLayout(c) {
 fun hudPage(c: Context, content: View): FrameLayout = FrameLayout(c).apply {
     background = Hud.ground(c)
     addView(content, FrameLayout.LayoutParams(-1, -1))
+    addView(FxLayer(c), FrameLayout.LayoutParams(-1, -1))
+    // panels slide in when the screen opens
+    ((content as? android.widget.ScrollView)?.getChildAt(0) as? ViewGroup)?.let { Motion2.enter(it) }
 }
 
 @Suppress("unused") private fun ViewGroup.MarginLayoutParams.dp(c: Context, v: Int) = Hud.dpi(c, v)
+
+// ======================= motion and cinema (founder, Nov 5: "give it the real looks it needs") =======================
+
+/** Cinematic layer over every screen: drifting scanlines, film grain, vignette. Draws only; never takes touches. */
+class FxLayer(c: Context) : View(c) {
+    private val p = Paint()
+    private val grain: android.graphics.Bitmap = android.graphics.Bitmap.createBitmap(128, 128, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+        val r = java.util.Random(7); for (y in 0 until 128) for (x in 0 until 128) { val v = r.nextInt(255); b.setPixel(x, y, Color.argb(22, v, v, v)) }
+    }
+    private val grainShader = android.graphics.BitmapShader(grain, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    private val m = Matrix()
+    private val reduce = android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    init { isClickable = false; isFocusable = false }
+    override fun onDraw(cv: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat(); val t = SystemClock.uptimeMillis()
+        // scanlines drifting down
+        p.shader = null; p.color = 0x0E5CE1E6; val step = Hud.dp(context, 3f); var y = (t / 40f) % step
+        while (y < h) { cv.drawRect(0f, y, w, y + 1f, p); y += step }
+        // a slow bright sweep
+        val sy = (t % 7000L) / 7000f * (h + 200) - 100
+        p.shader = LinearGradient(0f, sy - 60, 0f, sy + 2, 0x005CE1E6, 0x225CE1E6, Shader.TileMode.CLAMP); cv.drawRect(0f, sy - 60, w, sy + 2, p)
+        // grain, jittering
+        m.setTranslate(((t / 60) % 7) * 17f, ((t / 60) % 5) * 23f); grainShader.setLocalMatrix(m); p.shader = grainShader; cv.drawRect(0f, 0f, w, h, p)
+        // vignette
+        p.shader = android.graphics.RadialGradient(w / 2, h * 0.45f, maxOf(w, h) * 0.75f, intArrayOf(0x00000000, 0x00000000, 0xA6000000.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        cv.drawRect(0f, 0f, w, h, p); p.shader = null
+        if (!reduce) postInvalidateDelayed(50)
+    }
+}
+
+object Motion2 {
+    /** Buttons press in a little and spring back. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    fun press(v: View) = v.setOnTouchListener { x, e ->
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> x.animate().scaleX(0.95f).scaleY(0.95f).setDuration(70).start()
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> x.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+        }
+        false
+    }
+    /** The one action that matters now breathes: a slow glow pulse. */
+    fun pulse(v: View) {
+        val a = android.animation.ObjectAnimator.ofPropertyValuesHolder(v,
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.035f, 1f),
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.035f, 1f))
+        a.duration = 1600; a.repeatCount = android.animation.ValueAnimator.INFINITE; a.interpolator = android.view.animation.AccelerateDecelerateInterpolator(); a.start()
+    }
+    /** Children of a column slide up and fade in, one after another, when a screen opens. */
+    fun enter(group: ViewGroup, startDelay: Long = 60) {
+        for (i in 0 until group.childCount) { val ch = group.getChildAt(i)
+            ch.alpha = 0f; ch.translationY = Hud.dp(group.context, 18f)
+            ch.animate().alpha(1f).translationY(0f).setStartDelay(startDelay + i * 55L).setDuration(340).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start() }
+    }
+    /** Swap text with a slide: old line leaves upward, new one arrives from below. */
+    fun swapText(t: TextView, s: CharSequence) {
+        if (t.text == s) return
+        t.animate().alpha(0f).translationY(-Hud.dp(t.context, 10f)).setDuration(140).withEndAction {
+            t.text = s; t.translationY = Hud.dp(t.context, 14f)
+            t.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator(2f)).start()
+        }.start()
+    }
+}
+
+/**
+ * Depth-swap hub stack (the Koreko/Staccato "Mistral" treatment the founder asked for): the chosen hub sits in front,
+ * the others sink back in depth and fade to exactly 0. Swipe up/down on it or use the tabs; CLEAR sends all away.
+ */
+class DepthStack(c: Context, private val hubs: List<View>, names: List<String>) : LinearLayout(c) {
+    private val stack = FrameLayout(c)
+    private val tabs = mutableListOf<Button>()
+    private var p = 0f; private var target = 0f; private var dragY = -1f; private var p0 = 0f
+    init {
+        orientation = HORIZONTAL
+        hubs.forEach { h -> stack.addView(h, FrameLayout.LayoutParams(-1, -2)); h.cameraDistance = 8000 * resources.displayMetrics.density }
+        addView(stack, LayoutParams(0, -2, 1f))
+        val col = LinearLayout(c).apply { orientation = VERTICAL }
+        (names + "CLEAR").forEachIndexed { i, n -> val b = Hud.chip(c, n, i == 0) { go(i) }.apply { textSize = 10f; minHeight = Hud.dpi(c, 40); setPadding(Hud.dpi(c, 4), 0, Hud.dpi(c, 4), 0) }
+            tabs += b; col.addView(b, LayoutParams(Hud.dpi(c, 56), -2).apply { topMargin = if (i > 0) Hud.dpi(c, 4) else 0 }) }
+        addView(col, LayoutParams(-2, -2).apply { leftMargin = Hud.dpi(c, 6) })
+        layout()
+    }
+    fun go(i: Int) { target = i.toFloat().coerceIn(0f, hubs.size.toFloat()); tick() }
+    private fun tick() { val d = target - p; p += d * 0.2f; if (kotlin.math.abs(d) < 0.003f) p = target; layout(); if (p != target) postOnAnimation { tick() } }
+    private fun layout() {
+        hubs.forEachIndexed { i, h ->
+            val o = (i - p).coerceIn(-1.6f, 1.6f); val a = kotlin.math.abs(o)
+            h.translationY = o * Hud.dp(context, 46f); h.rotationX = -o * 24f; h.scaleX = 1 - a * 0.12f; h.scaleY = 1 - a * 0.12f
+            h.alpha = (1 - a).coerceAtLeast(0f); h.translationZ = -a * 10f; h.visibility = if (a >= 1f) View.INVISIBLE else View.VISIBLE
+        }
+        val on = kotlin.math.round(p).toInt(); tabs.forEachIndexed { i, b -> Hud.setOn(b, i == on) }
+    }
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (e.x > stack.width) return false
+        when (e.actionMasked) { android.view.MotionEvent.ACTION_DOWN -> { dragY = e.y; p0 = p }; android.view.MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(e.y - dragY) > Hud.dp(context, 8f)) return true }
+        return false
+    }
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { dragY = e.y; p0 = p }
+            android.view.MotionEvent.ACTION_MOVE -> { p = (p0 + (dragY - e.y) / Hud.dp(context, 110f)).coerceIn(-0.3f, hubs.size + 0.3f); target = p; layout() }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> go(kotlin.math.round(p).toInt())
+        }
+        return true
+    }
+}
