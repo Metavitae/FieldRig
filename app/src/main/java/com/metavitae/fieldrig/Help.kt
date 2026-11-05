@@ -47,7 +47,7 @@ object Help {
 
     fun show(a: Activity, items: List<Item>) {
         val d = Dialog(a)
-        val col = Hud.panel(a, pad = 16)
+        val col = Hud.panel(a, pad = 16).apply { background = Hud.Glass(a, Hud.LINE, 0xF705090D.toInt(), 12f) }
         col.addView(Hud.header(a, TestPlan.t("What you are looking at", "Qué estás viendo"), TestPlan.t("HELP", "AYUDA")))
         items.forEach { it ->
             col.addView(Hud.text(a, it.name, 17f, Hud.ACT, true), Hud.lp(c = a, top = 12))
@@ -58,7 +58,7 @@ object Help {
             Hud.act(a, TestPlan.t("Got it", "Entendido")) { d.dismiss() }, gap = 8), Hud.lp(c = a, top = 16))
         d.setOnDismissListener { voice.close() }
         d.setContentView(ScrollView(a).apply { addView(col) })
-        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)); d.window?.setDimAmount(0.85f)
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         d.show()
     }
