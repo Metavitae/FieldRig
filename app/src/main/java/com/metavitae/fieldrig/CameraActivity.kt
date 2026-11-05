@@ -196,8 +196,8 @@ class CameraActivity : ComponentActivity(), SensorEventListener {
         zr.addView(Hud.ghost(this, "+") { zoomStep(+1) }.apply { textSize = 22f }, LinearLayout.LayoutParams(dp(52), dp(52)))
         zoomNum = Hud.num(this, "1.0×", 15f).apply { gravity = Gravity.CENTER }; zr.addView(zoomNum, Hud.lp(c = this, top = 4))
         zr.addView(Hud.ghost(this, "−") { zoomStep(-1) }.apply { textSize = 22f }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { topMargin = dp(4) })
-        zr.addView(Hud.ghost(this, "MAX") { camera?.cameraInfo?.zoomState?.value?.let { camera?.cameraControl?.setZoomRatio(it.maxZoomRatio) } }.apply { textSize = 12f }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(6) })
-        zr.addView(Hud.ghost(this, "1×") { camera?.cameraControl?.setZoomRatio(1f) }.apply { textSize = 12f }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(4) })
+        zr.addView(Hud.ghost(this, "MAX") { camera?.cameraInfo?.zoomState?.value?.let { camera?.cameraControl?.setZoomRatio(it.maxZoomRatio) } }.apply { textSize = 11f; letterSpacing = 0f; setPadding(0, 0, 0, 0); minWidth = 0; minimumWidth = 0 }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(6) })
+        zr.addView(Hud.ghost(this, "1×") { camera?.cameraControl?.setZoomRatio(1f) }.apply { textSize = 12f; letterSpacing = 0f; setPadding(0, 0, 0, 0); minWidth = 0; minimumWidth = 0 }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { topMargin = dp(4) })
         root.addView(zr, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { setMargins(0, dp(170), dp(10), 0) })
 
         // bottom: info line, settings, plan picker, fire cluster
